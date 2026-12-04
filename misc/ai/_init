@@ -2,7 +2,7 @@
 source ${0:A:h}/../../deploy
 
 install() {
-  brew install gh jq python3
+  brew install gh jq python3 pi-coding-agent
   case $(_os) in
     macos)
       # brew install --cask claude-code
@@ -14,35 +14,65 @@ install() {
 
   ! topic-enabled-p dev/node && dotty dev/node
 
-  # Install skills
   gh extension install ai-ecoverse/gh-upskill
-  gh upskill -g anthropics/skills --skill pdf --skill xlsx
-  gh upskill -g ogulcancelik/herdr --skill herdr
-  gh upskill -g yizhiyanhua-ai/fireworks-tech-graph --skill fireworks-tech-graph
+  install_skills
 }
 
 update() {
-  brew upgrade gh
+  brew upgrade gh pi-coding-agent
   gh extension upgrade upskill
+  install_skills
 }
 
-# Link a tracked MCP config to $2. If the git-ignored mcp-local.json exists, write
-# base + local (deep-merged) as a real file instead of a symlink.
+# Public skills, copied into ~/.agents/skills (pi, codex and other agents read it; re-running
+# refreshes them). Comments name the Claude Code plugin each one replaces. Not portable and so
+# not listed: the LSP plugins (pi: `pi install npm:pi-lsp-extension`), the MCP-only ones
+# (context7, playwright), the hook/UI ones (filetree, savvy-progress), code-review and
+# claude-code-setup (Claude Code specific).
+install_skills() {
+  upskill() { gh upskill -g "$@" || echo-fail "gh upskill -g $*"; }
+
+  upskill anthropics/skills --skill pdf --skill xlsx --skill skill-creator   # skill-creator@claude-plugins-official
+  upskill ogulcancelik/herdr --skill herdr
+  upskill yizhiyanhua-ai/fireworks-tech-graph --skill fireworks-tech-graph
+  upskill obra/superpowers --all                                             # superpowers@claude-plugins-official
+  upskill forrestchang/andrej-karpathy-skills --all                          # andrej-karpathy-skills
+  upskill OthmanAdi/planning-with-files --path skills/planning-with-files --all   # planning-with-files (English only)
+  upskill Leonxlnx/taste-skill --all                                         # taste-skill
+  upskill nextlevelbuilder/ui-ux-pro-max-skill --path .claude/skills --all   # ui-ux-pro-max
+  upskill wbh604/UZI-Skill --all                                             # stock-deep-analyzer
+  upskill cathrynlavery/diagram-design --all                                 # diagram-design
+  upskill ztlevi/gloss --all                                                 # gloss
+  # aws-core@agent-toolkit-for-aws: the 13 skills of the plugin (the repo has 200+)
+  upskill aws/agent-toolkit-for-aws \
+    --skill amazon-bedrock --skill aws-amplify --skill aws-billing-and-cost-management \
+    --skill aws-cdk --skill aws-cloudformation --skill aws-containers --skill aws-iam \
+    --skill aws-messaging-and-streaming --skill aws-observability --skill aws-sdk-js-v3-usage \
+    --skill aws-sdk-python-usage --skill aws-sdk-swift-usage --skill aws-serverless
+  upskill awslabs/agent-plugins --path plugins/sagemaker-ai --all           # sagemaker-ai@agent-plugins-for-aws
+}
+
+# Merge a tracked MCP config into $2, which is a real file (never a symlink into the repo).
+# Servers that exist only in $2 are kept and nothing is written back to the repo, so entries a
+# tool injects with machine-local secrets (e.g. aim's creds-agent) stay out of git. Servers in
+# the tracked file win key by key; arrays (args) are replaced, not unioned. Removing a server
+# from the tracked file therefore does not remove it from $2. If the git-ignored
+# mcp-local.json exists it is applied on top of the tracked base first.
 link_mcp() {
-  local base=$1 dest=$2 local_cfg=$DOTTY_CONFIG_HOME/misc/ai/config/mcp-local.json
+  local base=$1 dest=$2 local_cfg=$DOTTY_CONFIG_HOME/misc/ai/config/mcp-local.json tmpd
   if [[ -f $local_cfg ]] && _is_callable jq; then
-    [[ -L $dest || -e $dest ]] && /bin/rm -f $dest
-    jq -s '.[0] * .[1]' $base $local_cfg > $dest && echo-ok "merged $local_cfg into $dest"
-  else
-    mklink $base $dest
+    tmpd=$(mktemp -d) && jq -s '.[0] * .[1]' $base $local_cfg > $tmpd/mcp.json && base=$tmpd/mcp.json
   fi
+  merge_config $base $dest --one-way --replace-lists
+  [[ -n $tmpd ]] && /bin/rm -rf $tmpd
 }
 
 # Tools rewrite their config files (replacing symlinks with real files), so those files are
 # merged instead of linked. See config/misc/ai/merge_config.py for the per-format semantics.
 merge_config() {
   local src=$1 dest=$2
-  if python3 $DOTTY_CONFIG_HOME/misc/ai/merge_config.py $src $dest; then
+  shift 2   # remaining args (e.g. --one-way) go to merge_config.py
+  if python3 $DOTTY_CONFIG_HOME/misc/ai/merge_config.py $src $dest "$@"; then
     echo-ok "merged $src into $dest"
   else
     echo-fail "failed to merge $src into $dest"
@@ -50,13 +80,17 @@ merge_config() {
 }
 
 link() {
+  # one instruction file for every coding agent (each tool loads it under its own name)
+  local agents=$DOTTY_CONFIG_HOME/misc/ai/AGENTS.md
+
   # Amazon codex installation expects the toolbox binary here
   if [[ -e ~/.toolbox/bin/claude ]]; then
     mkdir -p ~/.claude
     local f
     for f in $DOTTY_CONFIG_HOME/misc/ai/claude/*; do
-      [[ ${f:t} == settings.json ]] || mklink $f ~/.claude/
+      [[ ${f:t} == (settings|mcp).json ]] || mklink $f ~/.claude/
     done
+    mklink $agents ~/.claude/CLAUDE.md
     # claude replaces a symlinked settings.json with a real file: merge both ways instead
     merge_config $DOTTY_CONFIG_HOME/misc/ai/claude/settings.json ~/.claude/settings.json
     link_mcp $DOTTY_CONFIG_HOME/misc/ai/claude/mcp.json ~/.claude/mcp.json
@@ -66,7 +100,7 @@ link() {
   if [[ -e ~/.toolbox/bin/codex ]]; then
     mkdir -p ~/.codex
     [[ $USER == zhot ]] && merge_config $DOTTY_CONFIG_HOME/misc/ai/codex/config.toml ~/.codex/config.toml
-    mklink $DOTTY_CONFIG_HOME/misc/ai/codex/AGENTS.md ~/.codex/AGENTS.md
+    mklink $agents ~/.codex/AGENTS.md
 
     mkdir -p ~/.codex/packages/standalone/current
     mklink ~/.toolbox/bin/codex ~/.codex/packages/standalone/current/codex
@@ -78,6 +112,24 @@ link() {
     link_mcp $DOTTY_CONFIG_HOME/misc/ai/config/mcp.json ~/.kiro/settings/mcp.json
     mklink $DOTTY_CONFIG_HOME/misc/ai/kiro/agents/* ~/.kiro/agents/
     mklink $DOTTY_CONFIG_HOME/misc/ai/kiro/settings/* ~/.kiro/settings/
+    # global steering is where kiro loads user-level instructions from
+    mklink $agents ~/.kiro/steering/AGENTS.md
+  fi
+
+  if _is_callable pi; then
+    # pi keeps machine-local state (package paths, changelog version) in settings.json, so
+    # merge one-way: tracked keys are applied, nothing is written back to the repo
+    merge_config $DOTTY_CONFIG_HOME/misc/ai/pi/settings.json ~/.pi/agent/settings.json --one-way
+    mklink $agents ~/.pi/agent/AGENTS.md
+    # extensions: git-guard (push/remote rules), esc-compat (Kitty Esc for pi-conductor's overlay),
+    # preset (plan mode = opus + read-only tools; default = auto mode = sonnet + all tools)
+    mklink $DOTTY_CONFIG_HOME/misc/ai/pi/extensions/*.ts ~/.pi/agent/extensions/
+    mklink $DOTTY_CONFIG_HOME/misc/ai/pi/presets.json ~/.pi/agent/presets.json
+    # frees ctrl+shift+g for an extension shortcut; ctrl+p/ctrl+n move up/down instead of
+    # cycling models
+    mklink $DOTTY_CONFIG_HOME/misc/ai/pi/keybindings.json ~/.pi/agent/keybindings.json
+    # pi reads the same mcpServers format as claude
+    link_mcp $DOTTY_CONFIG_HOME/misc/ai/claude/mcp.json ~/.pi/agent/mcp.json
   fi
 }
 
@@ -85,6 +137,10 @@ clean() {
   rm -rf ~/.codex
   rm -rf ~/.claude
   rm -rf ~/.kiro/settings
+  rm -f ~/.kiro/steering/AGENTS.md
+  # not ~/.pi: it holds pi's sessions and credentials, so only drop what link() created
+  rm -f ~/.pi/agent/AGENTS.md ~/.pi/agent/mcp.json ~/.pi/agent/keybindings.json \
+        ~/.pi/agent/presets.json ~/.pi/agent/extensions/{git-guard,esc-compat,preset}.ts
 }
 
 init "$@"
