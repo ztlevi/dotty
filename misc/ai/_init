@@ -121,7 +121,7 @@ link() {
     # merge one-way: tracked keys are applied, nothing is written back to the repo
     merge_config $DOTTY_CONFIG_HOME/misc/ai/pi/settings.json ~/.pi/agent/settings.json --one-way
     mklink $agents ~/.pi/agent/AGENTS.md
-    # extensions: git-guard (push/remote rules), esc-compat (Kitty Esc for pi-conductor's overlay),
+    # extensions: git-guard (push/remote rules), auto-title (LLM session names), esc-compat (Kitty Esc for pi-conductor's overlay),
     # preset (plan mode = opus + read-only tools; default = auto mode = sonnet + all tools)
     mklink $DOTTY_CONFIG_HOME/misc/ai/pi/extensions/*.ts ~/.pi/agent/extensions/
     mklink $DOTTY_CONFIG_HOME/misc/ai/pi/presets.json ~/.pi/agent/presets.json
@@ -143,7 +143,7 @@ clean() {
   rm -f ~/.kiro/steering/AGENTS.md
   # not ~/.pi: it holds pi's sessions and credentials, so only drop what link() created
   rm -f ~/.pi/agent/AGENTS.md ~/.pi/agent/mcp.json ~/.pi/agent/keybindings.json \
-        ~/.pi/agent/presets.json ~/.pi/agent/extensions/{git-guard,esc-compat,preset}.ts \
+        ~/.pi/agent/presets.json ~/.pi/agent/extensions/{git-guard,esc-compat,preset,auto-title}.ts \
         ~/.pi/agent/themes/acario-light.json
 }
 
