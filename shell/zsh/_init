@@ -78,6 +78,14 @@ update() {
   echo-info "zinit update --parallel"
 }
 
+# Lightweight sync run by `update_dotty` (deploy -s).
+# `zinit delete --clean` is NOT done here: it removes everything not loaded in the current
+# session, and this runs in a subprocess where nothing is loaded. update_dotty runs it instead.
+sync() {
+  _cache_clear
+  rm -rf ~/.zinit/snippets/*--dotty*
+}
+
 link() {
   rm -rf ~/.zinit/snippets/*.config--*--config--shell--zsh
   rm -f ~/.profile

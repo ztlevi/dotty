@@ -45,10 +45,11 @@ function topic-init {
       echo-fail "$topic doesn't exist!"
       continue
     fi
-    echo-ok "Start deploying $topic"
-
     local tpath="$DOTTY_CONFIG_HOME/$topic"
     local tsympath="$(topic-path $topic)"
+
+    echo-ok "Start deploying $topic"
+
     if [[ -d "$topic/bin" ]]; then
       export path; path=( $tpath/bin $path )
       echo-ok "$topic: added $topic/bin to PATH, temporarily"
@@ -76,6 +77,31 @@ function topic-init {
       _topic-do $topic link
     fi
   done
+}
+
+# Run the sync() hook of every enabled topic that defines one, in parallel.
+# Output is buffered per topic and printed in topic order once everything finishes.
+function topic-sync {
+  local logdir; logdir=$(mktemp -d -t dotty-sync.XXXXXX)
+  local -a synced
+  local topic
+  for topic in $@; do
+    [[ -d $topic ]] || { echo-fail "$topic doesn't exist!"; continue; }
+    topic-enabled-p $topic || continue
+    # Skip topics without a sync() hook, no need to spawn a process for them
+    grep -qE '^sync\(\)' "$topic/_init" 2>/dev/null || continue
+    synced+=( $topic )
+    (
+      local tpath="$DOTTY_CONFIG_HOME/$topic"
+      [[ -f "$tpath/env.zsh" ]] && source "$tpath/env.zsh"
+      _topic-do $topic sync
+    ) &>"$logdir/${topic//\//.}.log" &
+  done
+  wait
+  for topic in $synced; do
+    cat "$logdir/${topic//\//.}.log"
+  done
+  command rm -rf "$logdir"
 }
 
 function topic-remove {
@@ -126,7 +152,7 @@ fi
 
 ## Bootstrap
 if [[ ${ZSH_EVAL_CONTEXT} != *:file ]]; then
-  while getopts acrdehlLitH opt; do
+  while getopts acrdehlLitHs opt; do
     case $opt in
       a) TARGETS=( $(_topics) );;
       c) CLEAN=1               ;;
@@ -135,10 +161,11 @@ if [[ ${ZSH_EVAL_CONTEXT} != *:file ]]; then
       L) LIST=1                ;;
       l) export LINK=1         ;&
       i) export INHIBIT_INIT=1 ;;
+      s) export SYNC_ONLY=1    ;;
       t) export DRYRUN=1       ;;
       H) HELP=1                ;;
       h) cat <<EOL
-Usage: ${0:A:t} [-acdlLit] [TOPIC...]
+Usage: ${0:A:t} [-acdlLits] [TOPIC...]
 
   -a   Target all enabled topics (ignores TOPIC args)
   -c   Afterwards, remove dead symlinks & empty dot-directories in $HOME.
@@ -148,6 +175,7 @@ Usage: ${0:A:t} [-acdlLit] [TOPIC...]
   -l   Only enable & relink topic(s) (implies -i), LINK and INHIBIT_INIT is 1.
   -L   List enabled topics
   -i   Do not run install/update/clean init scripts
+  -s   Only run the lightweight sync() hook of enabled topic(s), in parallel
   -t   Do a test run; do not actually do anything
   -H   Print usage of the topic
 EOL
@@ -183,6 +211,10 @@ EOL
             [[ -f ${DOTTY_HOME}/${topic}/README.md ]] && eval ${exe} ${DOTTY_HOME}/${topic}/README.md
             [[ -f ${DOTTY_HOME}/config/${topic}/README.md ]] && eval ${exe} ${DOTTY_HOME}/config/${topic}/README.md
         done
+        exit 0
+    fi
+    if [[ -n "${SYNC_ONLY}" ]]; then
+        topic-sync ${TARGETS:-$@}
         exit 0
     fi
     topic-init ${TARGETS:-$@}

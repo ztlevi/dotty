@@ -42,7 +42,19 @@ install() {
 }
 
 update() {
-  doom upgarde
+  doom upgrade
+}
+
+# Lightweight sync run by `update_dotty` (deploy -s): pull doom config, resync if it changed.
+sync() {
+  local doom_cfg=$XDG_CONFIG_HOME/doom
+  [[ -d $doom_cfg ]] || return 0
+  local last_rev=$(git -C $doom_cfg rev-parse HEAD)
+  (cd $doom_cfg && git-safe-pull)
+  if [[ $(git -C $doom_cfg rev-parse HEAD) != $last_rev ]]; then
+    echo-ok "Doom Sync Summary"
+    $XDG_CONFIG_HOME/emacs/bin/doom sync
+  fi
 }
 
 link() {
